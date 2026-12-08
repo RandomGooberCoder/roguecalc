@@ -1,5 +1,5 @@
 import { initCombat, renderCombat } from './combat-ui.js?v=armor-catalog-1';
-import { LABELS, calculate, display, weightedTotal, rankStatpacks } from './calc.mjs?v=optimizer-1';
+import { LABELS, calculate, display, weightedTotal, rankStatpacks } from './calc.mjs?v=patron-1';
 
 const $ = id => document.getElementById(id);
 const disclaimer = $('disclaimer');
@@ -24,7 +24,7 @@ function defaults() {
     race: data.races.find(x => x.name === 'Humen')?.id ?? data.races[0].id,
     job: data.jobs.find(x => x.name === 'Foot Knight')?.id ?? data.jobs[0].id,
     statpack: data.statpacks.find(x => x.name === 'Foresighted')?.id ?? data.statpacks[0].id,
-    age: 'adult', choice: ''
+    age: 'adult', choice: '', patron: ''
   };
 }
 function readHash() {
@@ -35,6 +35,7 @@ function readHash() {
   }
   if (data.ages.some(x => x.id === params.get('age'))) chosen.age = params.get('age');
   chosen.choice = params.get('choice') ?? '';
+  chosen.patron = params.get('patron') ?? '';
 }
 function raceChoices() {
   return data.races.find(x => x.id === chosen.race)?.choices ?? [];
@@ -47,6 +48,23 @@ function syncExtra() {
   for (const item of choices) $('choice').add(new Option(item.name, item.id));
   $('choice').value = chosen.choice;
   $('age').value = chosen.age;
+}
+function syncPatron(job) {
+  const patrons = job.patrons ?? [];
+  if (!patrons.some(x => x.id === chosen.patron)) chosen.patron = '';
+  $('patron-field').hidden = !patrons.length;
+  const select = $('patron');
+  select.replaceChildren(new Option('No patron bonus', ''));
+  for (const patron of patrons) select.add(new Option(`${job.name} (${patron.name})`, patron.id));
+  select.value = chosen.patron;
+  const active = patrons.find(x => x.id === chosen.patron);
+  $('patron-source').hidden = !active;
+  $('patron-note').hidden = !active;
+  if (active) {
+    $('patron-source').href = active.source;
+    const mods = data.stats.filter(stat => active.stats[stat]).map(stat => `${LABELS[stat][0]} ${display(active.stats[stat], true)}`);
+    $('patron-note').textContent = `${active.name} patron bonus: ${mods.join(', ')}.`;
+  }
 }
 function options(key) {
   const select = $(key);
@@ -70,27 +88,31 @@ function cell(tag, value, className = '') {
   if (className) el.className = className;
   return el;
 }
+let optimizerBuild;
 function renderOptimizer() {
+  if (!optimizerBuild) return;
   const controls = [...$('optimizer-priorities').querySelectorAll('select')];
   const priorities = Object.fromEntries(controls.map(select => [select.dataset.stat, select.value]));
-  const ranked = rankStatpacks(data.statpacks, priorities, data.stats);
+  const ranked = rankStatpacks(data, priorities, optimizerBuild);
   const showingAll = $('optimizer-all').checked;
   $('optimizer-more').hidden = ranked.length <= 5;
   $('optimizer-status').textContent = ranked.length
-    ? `Showing ${showingAll ? ranked.length : Math.min(5, ranked.length)} of ${ranked.length} statpacks.`
+    ? `Showing ${showingAll ? ranked.length : Math.min(5, ranked.length)} of ${ranked.length} statpacks for ${optimizerBuild.label}.`
     : 'Mark at least one stat as Max or Dump to get recommendations.';
   const focusedPack = document.activeElement?.dataset.pack;
-  const entries = (showingAll ? ranked : ranked.slice(0, 5)).map(({pack, scores}) => {
+  const entries = (showingAll ? ranked : ranked.slice(0, 5)).map(({pack, scores, finalStats}) => {
     const li = cell('li', '', 'optimizer-result');
     const info = cell('div', '');
     const scoreText = ['max', 'dump', 'neutral'].filter(k => Object.values(priorities).includes(k))
-      .map(k => `${k[0].toUpperCase() + k.slice(1)} ${display(scores[k], true)}`).join(' · ');
+      .map(k => `${k[0].toUpperCase() + k.slice(1)} ${display(scores[k])}`).join(' · ');
     const mods = data.stats.flatMap(stat => {
       const value = pack.stats[stat];
       return value ? [`${LABELS[stat][0]} ${display(value, true)}`] : [];
     });
-    info.append(cell('strong', pack.name), cell('p', scoreText, 'optimizer-score'),
-      cell('p', mods.join(' · ') || 'No numeric modifiers', 'optimizer-mods'));
+    const totals = data.stats.map(stat => `${LABELS[stat][0]} ${display(finalStats[stat])}`).join(' · ');
+    info.append(cell('strong', pack.name), cell('p', `Totals: ${scoreText}`, 'optimizer-score'),
+      cell('p', `Final stats: ${totals}`, 'optimizer-finals'),
+      cell('p', `Pack: ${mods.join(' · ') || 'No numeric modifiers'}`, 'optimizer-mods'));
     const active = pack.id === chosen.statpack;
     const button = cell('button', active ? 'Selected' : 'Use pack', 'button');
     button.type = 'button';
@@ -129,10 +151,13 @@ function render() {
   for (const key of Object.keys(groups)) $(key + '-source').href = selected[key].source;
   $('pack-description').textContent = selected.statpack.description || 'No fixed stat bonuses for this statpack.';
   syncExtra();
+  syncPatron(selected.job);
   const age = data.ages.find(x => x.id === chosen.age);
   const choice = raceChoices().find(x => x.id === chosen.choice);
   $('age-source').href = age.source;
-  const rows = calculate(data, selected.race, selected.job, selected.statpack, age, choice);
+  const patron = (selected.job.patrons ?? []).find(x => x.id === chosen.patron) ?? null;
+  $('patron-head').hidden = !patron;
+  const rows = calculate(data, selected.race, selected.job, selected.statpack, age, choice, patron);
   $('statpack-weight').textContent = `${display(weightedTotal(selected.statpack.stats), true)} points`;
   const totalFor = select => display(weightedTotal(Object.fromEntries(rows.map(row => [row.stat, select(row)])), data.base), true);
   $('base-weight').textContent = `${totalFor(row => row.base)} points`;
@@ -171,10 +196,12 @@ function render() {
     const detailHeading = cell('th', name);
     detailHeading.scope = 'row';
     detail.append(detailHeading);
-    row.parts.forEach((part, i) => detail.append(cell('td', display(part, i !== 0))));
+    row.parts.slice(0, patron ? 7 : 6).forEach((part, i) => detail.append(cell('td', display(part, i !== 0))));
     detail.append(cell('td', display(row.base)));
     $('breakdown-body').append(detail);
   }
+  optimizerBuild = {race: selected.race, job: selected.job, age, choice, patron,
+    label: patron ? `${selected.job.name} (${patron.name})` : selected.job.name};
   renderOptimizer();
   renderCombat(data, selected.job, rows, age);
 }
@@ -258,7 +285,7 @@ async function init() {
         writeHash();
       });
     }
-    for (const key of ['age', 'choice']) $(key).addEventListener('change', () => {
+    for (const key of ['age', 'choice', 'patron']) $(key).addEventListener('change', () => {
       chosen[key] = $(key).value;
       render();
       writeHash();

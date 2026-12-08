@@ -12,9 +12,9 @@ export function display(value, signed = false) {
   const fmt = n => signed && n > 0 ? `+${n}` : String(n);
   return lo === hi ? fmt(lo) : `${fmt(lo)} to ${fmt(hi)}`;
 }
-export function calculate(data, race, job, pack, age = { stats: {} }, choice = null) {
+export function calculate(data, race, job, pack, age = { stats: {} }, choice = null, patron = null) {
   return data.stats.map(stat => {
-    const parts = [data.base, race.stats[stat] ?? 0, job.stats[stat] ?? 0, pack.stats[stat] ?? 0, age.stats[stat] ?? 0, choice?.stats[stat] ?? 0];
+    const parts = [data.base, race.stats[stat] ?? 0, job.stats[stat] ?? 0, pack.stats[stat] ?? 0, age.stats[stat] ?? 0, choice?.stats[stat] ?? 0, patron?.stats[stat] ?? 0];
     const base = add(...parts);
     return { stat, parts, base, buffs: data.buffs.map(buff => add(base, buff.stats[stat] ?? 0)) };
   });
@@ -27,18 +27,25 @@ export function weightedTotal(stats, baseline = 0) {
   }));
 }
 
-// Prioritize Max stats first, then spend Dump stats to break ties. Keep the
-// remaining stats as healthy as possible without overriding either priority.
-export function rankStatpacks(packs, priorities, stats = Object.keys(LABELS)) {
-  if (!stats.some(stat => ['max', 'dump'].includes(priorities[stat]))) return [];
-  return packs.map(pack => {
+// Use the same build model as the stats table, then apply in-game stat bounds.
+export function rankStatpacks(data, priorities, {race, job, age, choice, patron}) {
+  if (!data.stats.some(stat => ['max', 'dump'].includes(priorities[stat]))) return [];
+  const clampStat = value => Math.min(20, Math.max(1, value));
+  return data.statpacks.map(pack => {
     const scores = {max: 0, dump: 0, neutral: 0};
-    for (const stat of stats) {
+    const weakest = {max: Infinity, neutral: Infinity};
+    const finalStats = {};
+    for (const {stat, base} of calculate(data, race, job, pack, age, choice, patron)) {
       const priority = priorities[stat];
-      const [lo, hi] = range(pack.stats[stat]);
-      scores[priority === 'max' || priority === 'dump' ? priority : 'neutral'] += (lo + hi) / 2;
+      const group = priority === 'max' || priority === 'dump' ? priority : 'neutral';
+      const [lo, hi] = finalStats[stat] = base.map(clampStat);
+      const midpoint = (lo + hi) / 2;
+      scores[group] += midpoint;
+      if (group !== 'dump') weakest[group] = Math.min(weakest[group], midpoint);
     }
-    return {pack, scores};
+    return {pack, scores, finalStats, weakest};
   }).sort((a, b) => b.scores.max - a.scores.max || a.scores.dump - b.scores.dump ||
-    b.scores.neutral - a.scores.neutral || a.pack.name.localeCompare(b.pack.name, 'en') || a.pack.id.localeCompare(b.pack.id, 'en'));
+    b.scores.neutral - a.scores.neutral || b.weakest.max - a.weakest.max ||
+    b.weakest.neutral - a.weakest.neutral || a.pack.name.localeCompare(b.pack.name, 'en') ||
+    a.pack.id.localeCompare(b.pack.id, 'en'));
 }

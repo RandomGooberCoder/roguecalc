@@ -3,6 +3,13 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from build_data import list_body, parse_stats, resolve, strip_comments
+from patrons import patron_choices
+
+def dm(*rows):
+    """Join column-zero type headers and tab-indented DM body lines."""
+    return chr(10).join(chr(9) * depth + text for depth, text in rows)
+
+
 
 
 class ExtractionTests(unittest.TestCase):
@@ -28,6 +35,36 @@ class ExtractionTests(unittest.TestCase):
     def test_inheritance_cycle_stops(self):
         self.assertIsNone(resolve({'/a': {'parent_type': '/b'}, '/b': {'parent_type': '/a'}}, '/a', 'stats'))
 
+    def test_patron_switch_collects_stat_changes_only(self):
+        text = dm(
+            (0, '/datum/outfit/job/demo/choose_loadout(mob/living/carbon/human/H)'),
+            (1, 'switch(H.patron?.type)'),
+            (2, 'if(/datum/patron/inhumen/zizo)'),
+            (3, 'H.equip_to_slot_or_del(new /obj/item/knife, SLOT_IN_BACKPACK, TRUE)'),
+            (3, 'H.change_stat(STATKEY_INT, 1)'),
+            (3, 'H.change_stat(STATKEY_WIL, 1)'),
+            (2, 'if(/datum/patron/old_god)'),
+            (3, 'if(H.mind)'),
+            (4, 'H.change_stat(STATKEY_CON, 1)'),
+            (3, 'H.change_stat(STATKEY_WIL, 2)'),
+            (0, '/datum/outfit/job/other/choose_loadout(mob/living/carbon/human/H)'),
+            (1, 'switch(H.patron?.type)'),
+            (2, 'if(/datum/patron/inhumen/graggar)'),
+            (3, 'H.change_stat(STATKEY_STR, 5)'),
+        )
+        self.assertEqual(patron_choices(text, '/datum/outfit/job/demo', 'link'), [
+            {'id': 'zizo', 'name': 'Zizo', 'stats': {'intelligence': 1, 'willpower': 1}, 'source': 'link'},
+            {'id': 'old_god', 'name': 'Old God', 'stats': {'constitution': 1, 'willpower': 2}, 'source': 'link'},
+        ])
 
+    def test_patron_without_stats_is_omitted(self):
+        text = dm(
+            (0, '/datum/outfit/job/demo'),
+            (0, '/datum/outfit/job/demo/pre_equip(mob/living/carbon/human/H)'),
+            (1, 'switch(H.patron?.type)'),
+            (2, 'if(/datum/patron/divine/noc)'),
+            (3, 'H.adjust_skillrank(/datum/skill/misc/reading, 3, TRUE)'),
+        )
+        self.assertEqual(patron_choices(text, '/datum/outfit/job/demo', 'link'), [])
 if __name__ == '__main__':
     unittest.main()

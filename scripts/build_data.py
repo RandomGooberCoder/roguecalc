@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from patrons import patron_choices
+
 REPO = 'https://github.com/Rotwood-Vale/Ratwood-2.0'
 ROOTS = {
     'races': 'code/modules/mob/living/carbon/human/species_types',
@@ -109,7 +111,7 @@ def read_definitions(root, roots=ROOTS):
             body = re.split(r'^/[^\n]*', body, maxsplit=1, flags=re.M)[0]
             entry = definitions.setdefault(path, {'id': path})
             entry.update(source=file.relative_to(root).as_posix(), line=text[:header.start()].count('\n') + 1)
-            for field in ('name', 'desc', 'parent_type', 'abstract_type'):
+            for field in ('name', 'desc', 'parent_type', 'abstract_type', 'outfit'):
                 m = re.search(r'^\t' + field + r'\s*=\s*("(?:\\.|[^"\\])*"|/[^\s]+)', body, re.M)
                 if m:
                     entry[field] = m[1].strip('"').replace('\\"', '"').replace('\\n', ' ')
@@ -140,6 +142,11 @@ def build(root, repository=REPO):
     if not (root / roots['statpacks']).is_dir():
         roots['statpacks'] = 'code/modules/statpacks'
     definitions = read_definitions(root, roots)
+    texts = {}
+    def source_text(relative):
+        if relative not in texts:
+            texts[relative] = strip_comments((root / relative).read_text(encoding='utf-8-sig'))
+        return texts[relative]
     sha = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     data = {'repository': repository, 'commit': sha, 'generatedAt': dt.datetime.now(dt.timezone.utc).isoformat(),
             'base': 10, 'stats': STATS}
@@ -160,8 +167,14 @@ def build(root, repository=REPO):
                 continue
             stats = stats or {}
             choices = (resolve(definitions, path, 'choices') or []) if group == 'races' else []
+            link = f"{repository}/blob/{sha}/{entry['source']}#L{entry['line']}"
+            patrons = []
+            if group == 'jobs':
+                outfit = resolve(definitions, path, 'outfit')
+                if outfit:
+                    patrons = patron_choices(source_text(entry['source']), outfit, link)
             items.append({'id': path, 'name': entry['name'], 'stats': stats,
-                          'choices': choices,
+                          'choices': choices, 'patrons': patrons,
                           'description': re.sub('<[^>]+>', '', entry.get('desc', '')),
                           'source': f"{repository}/blob/{sha}/{entry['source']}#L{entry['line']}",
                           'group': path.split('/')[3] if len(path.split('/')) > 3 else ''})

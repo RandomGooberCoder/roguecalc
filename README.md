@@ -175,6 +175,12 @@ The snapshot builder scans the upstream game tree for clothing types rather than
 
 The catalog is scoped to wearable clothing with static melee ratings and coverage. Shields are separate; creature skins, mount barding, and armor created or modified only at runtime are not simulated. Import summaries count definitions with unsupported or unresolved fields. Snapshot rebuilds use each upstream commit and automatically discover new qualifying pieces.
 
+### Patron stat choices
+
+Some classes change stats depending on the chosen patron. The snapshot builder reads each class outfit's own `switch(H.patron?.type)` branches and imports the `change_stat` calls into a per-class patron list, so Heretic exposes options such as **Heretic (Zizo)**, **Heretic (Matthios)** or **Heretic (Old God)**. Picking one adds its bonuses as a separate column in the stat breakdown, and the choice is stored in the share link.
+
+Patron options appear only for classes whose own procs grant patron stats (in Ratwood 2.0 that is the Heretic family). Bonuses granted elsewhere, such as traits, spells, equipment, or `istype` checks outside the patron switch, are not imported. Classes whose patron switch only changes gear or music get no options, and switching to a class without patron stats clears the selection.
+
 ### Statpack recommendations
 
-Open **Find the best statpacks** under the statpack selector and mark each stat Max, Neutral, or Dump. The ranking first maximizes the sum of Max modifiers, then minimizes the sum of Dump modifiers, then maximizes the sum of Neutral modifiers. It counts each stat point equally (including Fortune if prioritized); this does not change the separate weighted-total calculation. Ranged modifiers rank by midpoint while recommendations show their full ranges. Non-stat perks are not scored. Click **Use pack** to apply a recommendation to the current build and its share link.
+Open **Find the best statpacks** under the statpack selector and mark each stat Max, Neutral, or Dump. The ranking uses resulting stats for the selected job, race, age and species choice, not just statpack modifiers. It uses the no-area-buff scenario and bounds each final stat to the in-game 1–20 range. Higher Max totals come first, then lower Dump totals, then higher Neutral totals. When all totals tie, higher values for the weakest Max stat, then the weakest Neutral stat, are preferred. All points count equally here, including Fortune; weighted totals elsewhere are unchanged. Random packs rank by the midpoint of the bounded ranges. Each row shows final stats and pack modifiers separately. Non-stat perks and modifiers not imported into the build model are not scored. Click **Use pack** to apply a recommendation to the build and its share link.
